@@ -13,7 +13,7 @@ jobs:
         env:
           TOKEN: ${{ github.token }}
         run: |
-          git init -q .
+          git init -q --object-format=sha256 .
           git remote add origin "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           git fetch --depth=1 origin "${GITHUB_SHA}"
           git checkout -q FETCH_HEAD
