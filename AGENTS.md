@@ -54,6 +54,12 @@ uv run pytest -q
   acceptable**.
 - Do not silence a check without a narrow reason (`# noqa: CODE` / `# pyright: ignore[...]`).
 
+### CI notes
+
+The GitHub repo is **SHA-256**, which `actions/checkout@v4` cannot fetch. The workflow
+therefore initialises a SHA-256 worktree and fetches `$GITHUB_SHA` manually. Keep that
+step unless the repository is ever recreated as SHA-1.
+
 ## Code conventions
 
 - Every public function is fully annotated; third-party objects at the boundary may be
