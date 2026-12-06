@@ -9,6 +9,8 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+MIN_WAV_BYTES = 1024
+
 
 class MediaError(RuntimeError):
     pass
@@ -21,15 +23,25 @@ class MediaInfo:
     has_audio: bool
 
 
-def _run(cmd: list[str]) -> subprocess.CompletedProcess:
-    return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+def _run(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(cmd, capture_output=True, text=True, check=False)
 
 
 def probe(media: Path, ffprobe: str = "ffprobe") -> MediaInfo:
     if not media.is_file():
         raise MediaError(f"not a file: {media}")
-    proc = _run([ffprobe, "-v", "error", "-print_format", "json",
-                 "-show_format", "-show_streams", str(media)])
+    proc = _run(
+        [
+            ffprobe,
+            "-v",
+            "error",
+            "-print_format",
+            "json",
+            "-show_format",
+            "-show_streams",
+            str(media),
+        ]
+    )
     if proc.returncode != 0:
         raise MediaError(f"ffprobe failed: {proc.stderr.strip()[:300]}")
     data = json.loads(proc.stdout or "{}")
@@ -45,10 +57,11 @@ def _cache_key(media: Path) -> str:
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:12]
 
 
-def extract_audio(
+def extract_audio(  # noqa: PLR0913
     media: Path,
     cache_dir: Path,
     ffmpeg: str = "ffmpeg",
+    *,
     sample_rate: int = 16000,
     cache: bool = True,
     keep: bool = False,
@@ -60,12 +73,28 @@ def extract_audio(
 
     cache_dir.mkdir(parents=True, exist_ok=True)
     target = cache_dir / f"{media.stem}.{_cache_key(media)}.{sample_rate}.wav"
-    if cache and target.is_file() and target.stat().st_size > 1024:
+    if cache and target.is_file() and target.stat().st_size > MIN_WAV_BYTES:
         return target
 
-    proc = _run([ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
-                 "-i", str(media), "-vn", "-ac", "1", "-ar", str(sample_rate),
-                 "-c:a", "pcm_s16le", str(target)])
+    proc = _run(
+        [
+            ffmpeg,
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-i",
+            str(media),
+            "-vn",
+            "-ac",
+            "1",
+            "-ar",
+            str(sample_rate),
+            "-c:a",
+            "pcm_s16le",
+            str(target),
+        ]
+    )
     if proc.returncode != 0 or not target.is_file():
         target.unlink(missing_ok=True)
         raise MediaError(f"ffmpeg extraction failed: {proc.stderr.strip()[:300]}")

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+from typing import Any
 
 from .config import Config
 from .models import Segment, Turn, speaker_letter
@@ -22,28 +23,28 @@ def available() -> bool:
 
 def run(wav: Path, cfg: Config) -> list[Turn]:
     if not available():
-        raise DiarizationError(
-            "pyannote.audio is not installed; run `uv sync --extra diarize`"
-        )
+        raise DiarizationError("pyannote.audio is not installed; run `uv sync --extra diarize`")
     try:
-        import torch
-        from pyannote.audio import Pipeline
+        import torch  # pyright: ignore[reportMissingImports]
+        from pyannote.audio import Pipeline  # pyright: ignore[reportMissingImports]
     except ImportError as exc:  # pragma: no cover
         raise DiarizationError(str(exc)) from exc
 
     token = cfg.hf_token
+    pipeline: Any
+    loader: Any = Pipeline.from_pretrained
     try:
-        pipeline = Pipeline.from_pretrained(cfg.diarization_model, token=token)
+        pipeline = loader(cfg.diarization_model, token=token)
     except TypeError:  # pyannote.audio < 3.1 uses use_auth_token
-        pipeline = Pipeline.from_pretrained(cfg.diarization_model, use_auth_token=token)
+        pipeline = loader(cfg.diarization_model, use_auth_token=token)
     except Exception as exc:  # pragma: no cover - network/gate dependent
         raise DiarizationError(f"failed to load {cfg.diarization_model!r}: {exc}") from exc
 
     if cfg.diarization_device.startswith("cuda"):
         pipeline.to(torch.device(cfg.diarization_device))
 
-    output = pipeline(str(wav))
-    annotation = getattr(output, "speaker_diarization", output)
+    output: Any = pipeline(str(wav))
+    annotation: Any = getattr(output, "speaker_diarization", output)
 
     turns: list[Turn] = []
     for turn, _, label in annotation.itertracks(yield_label=True):
@@ -69,7 +70,7 @@ def assign_speakers(segments: list[Segment], turns: list[Turn]) -> None:
 
 
 def render_text(segments: list[Segment]) -> str:
-    lines = []
+    lines: list[str] = []
     for seg in segments:
         mins, secs = divmod(seg.start, 60)
         who = seg.speaker or "?"

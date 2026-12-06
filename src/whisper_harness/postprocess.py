@@ -21,6 +21,8 @@ HALLUCINATION_PATTERNS = [
 _CJK = r"\u3000-\u30ff\u4e00-\u9fff\uff66-\uff9f"
 _SPACE_BETWEEN_CJK = re.compile(rf"(?<=[{_CJK}])\s+(?=[{_CJK}])")
 _REPEAT_RUN = re.compile(r"(.)\1{14,}")
+MIN_DISTINCT_LEN = 16
+DUP_WINDOW_SECONDS = 0.35
 
 
 def clean_text(text: str) -> str:
@@ -43,9 +45,7 @@ def is_hallucination(text: str, max_char_ratio: float = 0.35) -> bool:
     if _REPEAT_RUN.search(text):
         return True
     # e.g. "ええええええええええ" - very few distinct chars over a long string
-    if len(text) >= 16 and len(set(text)) / len(text) < max_char_ratio:
-        return True
-    return False
+    return len(text) >= MIN_DISTINCT_LEN and len(set(text)) / len(text) < max_char_ratio
 
 
 def filter_segments(
@@ -60,7 +60,7 @@ def filter_segments(
             continue
         if drop_hallucinations and is_hallucination(seg.text):
             continue
-        if out and out[-1].text == seg.text and seg.start - out[-1].end < 0.35:
+        if out and out[-1].text == seg.text and seg.start - out[-1].end < DUP_WINDOW_SECONDS:
             out[-1].end = seg.end
             continue
         out.append(seg)
@@ -74,11 +74,7 @@ def merge_close(segments: list[Segment], gap: float = 0.0) -> list[Segment]:
         return segments
     out: list[Segment] = []
     for seg in segments:
-        if (
-            out
-            and seg.speaker == out[-1].speaker
-            and seg.start - out[-1].end <= gap
-        ):
+        if out and seg.speaker == out[-1].speaker and seg.start - out[-1].end <= gap:
             out[-1].text = f"{out[-1].text} {seg.text}".strip()
             out[-1].end = seg.end
         else:

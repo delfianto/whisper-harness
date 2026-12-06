@@ -27,7 +27,11 @@ diarize = [
 ]
 
 [dependency-groups]
-dev = ["pytest>=8.0"]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.9",
+    "basedpyright>=1.28",
+]
 
 [project.scripts]
 whisper-harness = "whisper_harness.cli:main"
@@ -37,3 +41,46 @@ packages = ["src/whisper_harness"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = [
+    "ANN", "ARG", "B", "C4", "DTZ", "E", "EM", "ERA", "F", "FLY", "FURB",
+    "G", "I", "ICN", "ISC", "LOG", "N", "PERF", "PIE", "PL", "PT", "PTH",
+    "Q", "RET", "RSE", "RUF", "SIM", "T10", "TID", "TRY", "UP", "W",
+]
+ignore = [
+    "ANN401",  # Any at third-party boundaries (faster-whisper, pyannote)
+    "EM101",   # literal in raise
+    "EM102",   # f-string in raise
+    "TRY003",  # long exception messages
+    "PLC0415", # heavy/optional deps are imported lazily on purpose
+]
+
+allowed-confusables = ["，", "．", "！", "？"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["ANN", "PLR2004", "S101"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["whisper_harness"]
+
+[tool.ruff.format]
+quote-style = "double"
+
+[tool.basedpyright]
+typeCheckingMode = "strict"
+pythonVersion = "3.12"
+include = ["src", "tests"]
+venvPath = "."
+venv = ".venv"
+reportMissingTypeStubs = "warning"
+reportUnknownArgumentType = "warning"
+reportUnknownMemberType = "warning"
+reportUnknownVariableType = "warning"
+reportUnknownParameterType = "warning"
+reportUnknownLambdaType = "warning"

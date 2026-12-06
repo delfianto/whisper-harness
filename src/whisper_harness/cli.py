@@ -9,10 +9,11 @@ import sys
 from pathlib import Path
 
 from . import __version__
+from . import diarize as diarizer
 from .asr import AsrError, load_model, transcribe
 from .config import Config, load_config
-from . import diarize as diarizer
-from .media import MediaError, extract_audio, probe
+from .media import MediaError, MediaInfo, extract_audio, probe
+from .models import Segment
 from .postprocess import filter_segments, merge_close
 from .srt import write_srt
 
@@ -41,8 +42,9 @@ def _build_parser() -> argparse.ArgumentParser:
     common.add_argument("--out-dir", help="output directory (default from .env)")
     common.add_argument("--suffix", help="output suffix, e.g. .ja (default: .<language>)")
     common.add_argument("--line-width", type=int, help="SRT wrap width")
-    common.add_argument("--merge-gap", type=float, default=0.0,
-                        help="merge segments closer than N seconds")
+    common.add_argument(
+        "--merge-gap", type=float, default=0.0, help="merge segments closer than N seconds"
+    )
     common.add_argument("--keep-audio", action="store_true", help="keep extracted wav")
     common.add_argument("--no-cache", action="store_true", help="re-extract audio")
 
@@ -50,8 +52,13 @@ def _build_parser() -> argparse.ArgumentParser:
     run.add_argument("media")
     run.add_argument("--diarize", dest="diarize", action="store_true", default=None)
     run.add_argument("--no-diarize", dest="diarize", action="store_false")
-    run.add_argument("--labels", dest="labels", action="store_true", default=None,
-                     help="prefix [A] speaker labels into the SRT")
+    run.add_argument(
+        "--labels",
+        dest="labels",
+        action="store_true",
+        default=None,
+        help="prefix [A] speaker labels into the SRT",
+    )
     run.set_defaults(func=_cmd_run)
 
     asr = sub.add_parser("asr", parents=[common], help="transcribe only")
@@ -68,7 +75,7 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _apply_overrides(cfg: Config, args) -> Config:
+def _apply_overrides(cfg: Config, args: argparse.Namespace) -> Config:
     import os
 
     if getattr(args, "language", None):
@@ -82,7 +89,7 @@ def _apply_overrides(cfg: Config, args) -> Config:
     return load_config(args.env)
 
 
-def _prepare(args, cfg: Config):
+def _prepare(args: argparse.Namespace, cfg: Config) -> tuple[Path, MediaInfo, Path]:
     media = _resolve_media(args.media, cfg)
     info = probe(media, cfg.ffprobe)
     if not info.has_audio:
@@ -96,7 +103,13 @@ def _prepare(args, cfg: Config):
     return media, info, wav
 
 
-def _write_outputs(segments, media: Path, cfg: Config, args, labels: bool) -> dict:
+def _write_outputs(
+    segments: list[Segment],
+    media: Path,
+    cfg: Config,
+    args: argparse.Namespace,
+    labels: bool,
+) -> dict[str, Path]:
     suffix = args.suffix if args.suffix is not None else (cfg.output_suffix or f".{cfg.language}")
     out_dir = Path(args.out_dir).expanduser() if args.out_dir else cfg.output_dir
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -105,8 +118,14 @@ def _write_outputs(segments, media: Path, cfg: Config, args, labels: bool) -> di
     json_path = out_dir / f"{media.stem}{suffix}.json"
     width = args.line_width or cfg.line_width
 
-    write_srt(segments, srt_path, line_width=width, speaker_prefix=labels,
-              crlf=cfg.srt_crlf, bom=cfg.srt_bom)
+    write_srt(
+        segments,
+        srt_path,
+        line_width=width,
+        speaker_prefix=labels,
+        crlf=cfg.srt_crlf,
+        bom=cfg.srt_bom,
+    )
     json_path.write_text(
         json.dumps([s.as_dict() for s in segments], ensure_ascii=False, indent=1),
         encoding="utf-8",
@@ -114,11 +133,11 @@ def _write_outputs(segments, media: Path, cfg: Config, args, labels: bool) -> di
     return {"srt": srt_path, "json": json_path}
 
 
-def _cmd_run(args, cfg: Config) -> int:
+def _cmd_run(args: argparse.Namespace, cfg: Config) -> int:
     cfg = _apply_overrides(cfg, args)
     media, info, wav = _prepare(args, cfg)
 
-    print(f"media   {media} ({info.duration/60:.1f} min)")
+    print(f"media   {media} ({info.duration / 60:.1f} min)")
     print(f"audio   {wav}")
     model = load_model(cfg)
     segments = filter_segments(transcribe(wav, cfg, model))
@@ -130,7 +149,8 @@ def _cmd_run(args, cfg: Config) -> int:
     if want_diar:
         turns = diarizer.run(wav, cfg)
         diarizer.assign_speakers(segments, turns)
-        txt_path = (Path(args.out_dir).expanduser() if args.out_dir else cfg.output_dir) / f"{media.stem}.diarized.txt"
+        out_dir = Path(args.out_dir).expanduser() if args.out_dir else cfg.output_dir
+        txt_path = out_dir / f"{media.stem}.diarized.txt"
         txt_path.write_text(diarizer.render_text(segments), encoding="utf-8")
         print(f"diar    {len(turns)} turns -> {txt_path}")
 
@@ -141,10 +161,10 @@ def _cmd_run(args, cfg: Config) -> int:
     return 0
 
 
-def _cmd_asr(args, cfg: Config) -> int:
+def _cmd_asr(args: argparse.Namespace, cfg: Config) -> int:
     cfg = _apply_overrides(cfg, args)
     media, info, wav = _prepare(args, cfg)
-    print(f"media   {media} ({info.duration/60:.1f} min)")
+    print(f"media   {media} ({info.duration / 60:.1f} min)")
     segments = filter_segments(transcribe(wav, cfg))
     segments = merge_close(segments, args.merge_gap)
     print(f"asr     {len(segments)} segments")
@@ -153,21 +173,22 @@ def _cmd_asr(args, cfg: Config) -> int:
     return 0
 
 
-def _cmd_diarize(args, cfg: Config) -> int:
+def _cmd_diarize(args: argparse.Namespace, cfg: Config) -> int:
     cfg = _apply_overrides(cfg, args)
     media, info, wav = _prepare(args, cfg)
-    print(f"media   {media} ({info.duration/60:.1f} min)")
+    print(f"media   {media} ({info.duration / 60:.1f} min)")
     turns = diarizer.run(wav, cfg)
     print(f"diar    {len(turns)} turns")
     out_dir = Path(args.out_dir).expanduser() if args.out_dir else cfg.output_dir
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / f"{media.stem}.turns.json"
-    path.write_text(json.dumps([t.__dict__ for t in turns], ensure_ascii=False, indent=1), encoding="utf-8")
+    payload = [{"start": t.start, "end": t.end, "label": t.label} for t in turns]
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"turns   {path}")
     return 0
 
 
-def _cmd_doctor(args, cfg: Config) -> int:
+def _cmd_doctor(_args: argparse.Namespace, cfg: Config) -> int:
     print(cfg.describe())
     print()
     checks = [

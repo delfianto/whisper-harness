@@ -115,14 +115,20 @@ class Config:
 def load_config(env_file: str | Path | None = None) -> Config:
     """Load settings from .env (or the given file), falling back to env vars."""
 
-    path = Path(env_file).expanduser() if env_file else Path(os.environ.get("WH_ENV_FILE", REPO_ROOT / ".env"))
+    if env_file:
+        path = Path(env_file).expanduser()
+    else:
+        path = Path(os.environ.get("WH_ENV_FILE", REPO_ROOT / ".env"))
     if path.is_file():
         load_dotenv(path, override=False)
 
     project_dir = _path(os.environ.get("PROJECT_DIR"), Path.cwd())
     output_raw = os.environ.get("OUTPUT_DIR")
     output_dir = _path(output_raw, project_dir) if output_raw else project_dir
-    models_dir = _path(os.environ.get("MODELS_DIR"), Path.home() / ".cache" / "whisper-harness" / "models")
+    models_dir = _path(
+        os.environ.get("MODELS_DIR"),
+        Path.home() / ".cache" / "whisper-harness" / "models",
+    )
     hf_home = _path(os.environ.get("HF_HOME"), models_dir / "hf")
 
     # Point every HF download at MODELS_DIR before any library imports it.
@@ -148,7 +154,9 @@ def load_config(env_file: str | Path | None = None) -> Config:
         split_max_chars=_int(os.environ.get("ASR_SPLIT_MAX_CHARS"), 42),
         split_max_duration=_float(os.environ.get("ASR_SPLIT_MAX_DURATION"), 7.0),
         diarization_enabled=_bool(os.environ.get("DIARIZATION_ENABLED"), False),
-        diarization_model=os.environ.get("DIARIZATION_MODEL", "pyannote/speaker-diarization-3.1").strip(),
+        diarization_model=os.environ.get(
+            "DIARIZATION_MODEL", "pyannote/speaker-diarization-3.1"
+        ).strip(),
         diarization_device=os.environ.get("DIARIZATION_DEVICE", "cuda").strip() or "cuda",
         diarization_labels_in_srt=_bool(os.environ.get("DIARIZATION_LABELS_IN_SRT"), False),
         hf_token=_hf_token(os.environ.get("HF_TOKEN")),

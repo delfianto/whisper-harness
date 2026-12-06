@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import wave
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -30,14 +32,14 @@ def preload_cuda_libs() -> None:
     """
 
     import ctypes
+    import importlib.util
     from pathlib import Path as _Path
 
-    try:
-        import nvidia  # namespace package provided by the wheels
-    except ImportError:
+    spec = importlib.util.find_spec("nvidia")  # namespace package from the wheels
+    if spec is None or not spec.submodule_search_locations:
         return
 
-    base = _Path(next(iter(nvidia.__path__)))
+    base = _Path(next(iter(spec.submodule_search_locations)))
     patterns = [
         "cublas/lib/libcublasLt.so.12*",
         "cublas/lib/libcublas.so.12*",
@@ -46,13 +48,11 @@ def preload_cuda_libs() -> None:
     ]
     for pattern in patterns:
         for lib in sorted(base.glob(pattern)):
-            try:
+            with contextlib.suppress(OSError):
                 ctypes.CDLL(str(lib), mode=ctypes.RTLD_GLOBAL)
-            except OSError:
-                pass
 
 
-def load_model(cfg: Config):
+def load_model(cfg: Config) -> Any:
     if cfg.device.startswith("cuda"):
         preload_cuda_libs()
 
@@ -62,7 +62,7 @@ def load_model(cfg: Config):
         raise AsrError("faster-whisper is not installed; run `uv sync`") from exc
 
     model_ref = resolve_model(cfg.asr_model)
-    kwargs = {
+    kwargs: dict[str, Any] = {
         "device": cfg.device,
         "compute_type": cfg.compute_type,
     }
@@ -82,16 +82,19 @@ def read_wav(path: Path) -> np.ndarray:
     """
 
     with wave.open(str(path), "rb") as handle:
-        if handle.getnchannels() != 1 or handle.getsampwidth() != 2:
+        if handle.getnchannels() != WAV_CHANNELS or handle.getsampwidth() != WAV_SAMPLE_WIDTH:
             raise AsrError(f"expected mono 16-bit PCM wav, got {path}")
         raw = handle.readframes(handle.getnframes())
     return np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
 
 
 PUNCT = "。、．，！？!?…」』"
+WAV_CHANNELS = 1
+WAV_SAMPLE_WIDTH = 2
+MAX_CUE_FACTOR = 2.0
 
 
-def split_by_words(seg, max_chars: int, max_duration: float) -> list[Segment]:
+def split_by_words(seg: Any, max_chars: int, max_duration: float) -> list[Segment]:
     """Split a long Whisper segment into cue-sized pieces using word times."""
 
     words = getattr(seg, "words", None)
@@ -99,7 +102,7 @@ def split_by_words(seg, max_chars: int, max_duration: float) -> list[Segment]:
         return [Segment(start=float(seg.start), end=float(seg.end), text=seg.text.strip())]
 
     out: list[Segment] = []
-    buf: list = []
+    buf: list[Any] = []
     for word in words:
         buf.append(word)
         text = "".join(w.word for w in buf).strip()
@@ -109,12 +112,17 @@ def split_by_words(seg, max_chars: int, max_duration: float) -> list[Segment]:
             out.append(Segment(start=float(buf[0].start), end=float(buf[-1].end), text=text))
             buf = []
     if buf:
-        out.append(Segment(start=float(buf[0].start), end=float(buf[-1].end),
-                           text="".join(w.word for w in buf).strip()))
+        out.append(
+            Segment(
+                start=float(buf[0].start),
+                end=float(buf[-1].end),
+                text="".join(w.word for w in buf).strip(),
+            )
+        )
     return out
 
 
-def split_proportional(seg, max_chars: int, max_duration: float) -> list[Segment]:
+def split_proportional(seg: Any, max_chars: int, max_duration: float) -> list[Segment]:
     """Split a long segment without word timings, distributing time by length."""
 
     text = " ".join(seg.text.split())
@@ -149,7 +157,7 @@ def split_proportional(seg, max_chars: int, max_duration: float) -> list[Segment
     return out
 
 
-def transcribe(wav: Path, cfg: Config, model=None) -> list[Segment]:
+def transcribe(wav: Path, cfg: Config, model: Any = None) -> list[Segment]:
     model = model or load_model(cfg)
     audio = read_wav(wav)
     use_words = cfg.word_timestamps
@@ -177,7 +185,7 @@ def transcribe(wav: Path, cfg: Config, model=None) -> list[Segment]:
     # Whisper sometimes stretches a one-word utterance across a whole musical bed;
     # clamp those so a cue can never sit on screen for minutes.
     for i, seg in enumerate(result):
-        limit = cfg.split_max_duration * 2
+        limit = cfg.split_max_duration * MAX_CUE_FACTOR
         if seg.end - seg.start <= limit:
             continue
         next_start = result[i + 1].start if i + 1 < len(result) else seg.start + limit

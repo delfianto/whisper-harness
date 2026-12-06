@@ -123,7 +123,14 @@ pretending they are dialogue.
 
 ## Development
 
+Contributor/agent rules live in [AGENTS.md](AGENTS.md). The gates are:
+
 ```sh
-uv run pytest
-uv run whisper-harness doctor
+uv run ruff check .
+uv run ruff format --check .
+uv run basedpyright      # strict; 0 errors required
+uv run pytest -q
 ```
+
+CI runs the same commands (`.github/workflows/ci.yml`). Add a `.env` for local runs;
+tests never touch the network, a GPU, or your media directory.

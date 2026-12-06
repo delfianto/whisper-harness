@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Iterable
 
 from .models import Segment
 
@@ -11,7 +11,7 @@ from .models import Segment
 def fmt_timestamp(seconds: float) -> str:
     if seconds < 0:
         seconds = 0.0
-    total_ms = int(round(seconds * 1000))
+    total_ms = round(seconds * 1000)
     ms = total_ms % 1000
     total_s = total_ms // 1000
     s = total_s % 60
@@ -56,9 +56,10 @@ def render_srt(
     return "\n\n".join(blocks) + ("\n" if blocks else "")
 
 
-def write_srt(
+def write_srt(  # noqa: PLR0913
     segments: Iterable[Segment],
     path: Path,
+    *,
     line_width: int = 46,
     speaker_prefix: bool = False,
     crlf: bool = True,
