@@ -105,6 +105,15 @@ Handy flags: `--suffix` (defaults to the language, e.g. `.ja`), `--line-width`,
 | `<stem>.<suffix>.json` | segments with start/end/text/speaker |
 | `<stem>.diarized.txt` | speaker-split transcript (only with `--diarize`) |
 
+## Model choice
+
+- `large-v3` / `large-v3-turbo`: densest timestamps, best general accuracy.
+- `kotoba-whisper-v2.0-faster`: 4–5× faster on Japanese and cleaner kana, but tends to
+  merge long stretches into one cue (the splitter re-cuts anything over
+  `ASR_SPLIT_MAX_CHARS` / `ASR_SPLIT_MAX_DURATION`).
+- `ASR_WORD_TIMESTAMPS=true` gives real word-level splits, but some CTranslate2 builds
+  fail on alignment heads (segfault / bad_alloc). Leave it off unless you tested it.
+
 ## Notes on quality
 
 No ASR model fixes overlapping speech. The harness is deliberately built so that the

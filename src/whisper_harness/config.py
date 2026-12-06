@@ -63,6 +63,9 @@ class Config:
     no_speech_threshold: float
     compression_ratio_threshold: float
     log_prob_threshold: float
+    word_timestamps: bool
+    split_max_chars: int
+    split_max_duration: float
 
     diarization_enabled: bool
     diarization_model: str
@@ -70,6 +73,7 @@ class Config:
     diarization_labels_in_srt: bool
     hf_token: str | None
 
+    cache_root: Path
     ffmpeg: str
     ffprobe: str
     output_suffix: str
@@ -87,7 +91,7 @@ class Config:
         return self.output_dir / f"{media.stem}{suffix}.{ext}"
 
     def cache_dir(self) -> Path:
-        return self.project_dir / ".harness-cache"
+        return self.cache_root
 
     def describe(self) -> str:
         rows = [
@@ -101,6 +105,7 @@ class Config:
             ("device", f"{self.device}:{self.device_index}"),
             ("compute_type", self.compute_type),
             ("diarization", f"{self.diarization_enabled} ({self.diarization_model})"),
+            ("cache_root", self.cache_root),
             ("hf_token", "set" if self.hf_token else "missing"),
         ]
         width = max(len(k) for k, _ in rows)
@@ -139,11 +144,15 @@ def load_config(env_file: str | Path | None = None) -> Config:
         no_speech_threshold=_float(os.environ.get("ASR_NO_SPEECH_THRESHOLD"), 0.6),
         compression_ratio_threshold=_float(os.environ.get("ASR_COMPRESSION_RATIO_THRESHOLD"), 2.4),
         log_prob_threshold=_float(os.environ.get("ASR_LOG_PROB_THRESHOLD"), -1.0),
+        word_timestamps=_bool(os.environ.get("ASR_WORD_TIMESTAMPS"), True),
+        split_max_chars=_int(os.environ.get("ASR_SPLIT_MAX_CHARS"), 42),
+        split_max_duration=_float(os.environ.get("ASR_SPLIT_MAX_DURATION"), 7.0),
         diarization_enabled=_bool(os.environ.get("DIARIZATION_ENABLED"), False),
         diarization_model=os.environ.get("DIARIZATION_MODEL", "pyannote/speaker-diarization-3.1").strip(),
         diarization_device=os.environ.get("DIARIZATION_DEVICE", "cuda").strip() or "cuda",
         diarization_labels_in_srt=_bool(os.environ.get("DIARIZATION_LABELS_IN_SRT"), False),
         hf_token=_hf_token(os.environ.get("HF_TOKEN")),
+        cache_root=_path(os.environ.get("CACHE_DIR"), models_dir / "cache"),
         ffmpeg=os.environ.get("FFMPEG_BIN", "ffmpeg").strip() or "ffmpeg",
         ffprobe=os.environ.get("FFPROBE_BIN", "ffprobe").strip() or "ffprobe",
         output_suffix=os.environ.get("OUTPUT_SUFFIX", "").strip(),

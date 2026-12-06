@@ -88,9 +88,71 @@ def read_wav(path: Path) -> np.ndarray:
     return np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
 
 
+PUNCT = "。、．，！？!?…」』"
+
+
+def split_by_words(seg, max_chars: int, max_duration: float) -> list[Segment]:
+    """Split a long Whisper segment into cue-sized pieces using word times."""
+
+    words = getattr(seg, "words", None)
+    if not words:
+        return [Segment(start=float(seg.start), end=float(seg.end), text=seg.text.strip())]
+
+    out: list[Segment] = []
+    buf: list = []
+    for word in words:
+        buf.append(word)
+        text = "".join(w.word for w in buf).strip()
+        duration = buf[-1].end - buf[0].start
+        ends_sentence = text.endswith(tuple(PUNCT))
+        if len(text) >= max_chars or duration >= max_duration or ends_sentence:
+            out.append(Segment(start=float(buf[0].start), end=float(buf[-1].end), text=text))
+            buf = []
+    if buf:
+        out.append(Segment(start=float(buf[0].start), end=float(buf[-1].end),
+                           text="".join(w.word for w in buf).strip()))
+    return out
+
+
+def split_proportional(seg, max_chars: int, max_duration: float) -> list[Segment]:
+    """Split a long segment without word timings, distributing time by length."""
+
+    text = " ".join(seg.text.split())
+    if len(text) <= max_chars:
+        return [Segment(start=float(seg.start), end=float(seg.end), text=text)]
+
+    import re
+
+    parts = re.findall(r"[^、。，．！？!?\s]+[、。，．！？!?]?", text)
+    pieces: list[str] = []
+    buf = ""
+    for part in parts:
+        candidate = (buf + part).strip()
+        if buf and len(candidate) > max_chars:
+            pieces.append(buf.strip())
+            buf = part
+        else:
+            buf = candidate
+    if buf.strip():
+        pieces.append(buf.strip())
+    if not pieces:
+        return [Segment(start=float(seg.start), end=float(seg.end), text=text)]
+
+    total = sum(len(p) for p in pieces) or 1
+    span = max(seg.end - seg.start, 0.2)
+    out: list[Segment] = []
+    cursor = float(seg.start)
+    for piece in pieces:
+        share = min(span * len(piece) / total, max_duration)
+        out.append(Segment(start=cursor, end=min(cursor + share, float(seg.end)), text=piece))
+        cursor += share
+    return out
+
+
 def transcribe(wav: Path, cfg: Config, model=None) -> list[Segment]:
     model = model or load_model(cfg)
     audio = read_wav(wav)
+    use_words = cfg.word_timestamps
     segments, _info = model.transcribe(
         audio,
         language=cfg.language,
@@ -103,5 +165,21 @@ def transcribe(wav: Path, cfg: Config, model=None) -> list[Segment]:
         compression_ratio_threshold=cfg.compression_ratio_threshold,
         log_prob_threshold=cfg.log_prob_threshold,
         temperature=[0.0, 0.2, 0.4, 0.6],
+        word_timestamps=use_words,
     )
-    return [Segment(start=float(s.start), end=float(s.end), text=s.text.strip()) for s in segments]
+    result: list[Segment] = []
+    for seg in segments:
+        if use_words:
+            result.extend(split_by_words(seg, cfg.split_max_chars, cfg.split_max_duration))
+        else:
+            result.extend(split_proportional(seg, cfg.split_max_chars, cfg.split_max_duration))
+
+    # Whisper sometimes stretches a one-word utterance across a whole musical bed;
+    # clamp those so a cue can never sit on screen for minutes.
+    for i, seg in enumerate(result):
+        limit = cfg.split_max_duration * 2
+        if seg.end - seg.start <= limit:
+            continue
+        next_start = result[i + 1].start if i + 1 < len(result) else seg.start + limit
+        seg.end = min(seg.start + cfg.split_max_duration, next_start - 0.05)
+    return result
